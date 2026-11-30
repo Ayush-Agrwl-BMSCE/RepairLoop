@@ -1,15 +1,17 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { Plus, Info } from 'lucide-react'
 import ProductStats from '../components/products/ProductStats'
 import ProductFilters from '../components/products/ProductFilters'
 import ProductTable from '../components/products/ProductTable'
 import ProductForm from '../components/products/ProductForm'
 import ProductDetails from '../components/products/ProductDetails'
-import { initialProducts } from '../data/productsData'
+import { productsApi } from '../services/api'
 
 export default function ProductsPage() {
-  // Local state holding the list of registered demonstration products
-  const [products, setProducts] = useState(initialProducts)
+  // Products loaded from MongoDB through the FastAPI backend
+  const [products, setProducts] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState('')
 
   // Search & Filter State
   const [searchTerm, setSearchTerm] = useState('')
@@ -21,6 +23,30 @@ export default function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState(null)
   const [isDetailsOpen, setIsDetailsOpen] = useState(false)
   const [selectedProduct, setSelectedProduct] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+
+    const loadProducts = async () => {
+      setIsLoading(true)
+      try {
+        const records = await productsApi.list()
+        if (!cancelled) {
+          setProducts(records)
+          setError('')
+        }
+      } catch (err) {
+        if (!cancelled) setError(err.message)
+      } finally {
+        if (!cancelled) setIsLoading(false)
+      }
+    }
+
+    loadProducts()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Filtered products list based on search term, category, and status
   const filteredProducts = useMemo(() => {
@@ -64,19 +90,26 @@ export default function ProductsPage() {
     setIsDetailsOpen(true)
   }
 
-  const handleSaveProduct = (productPayload) => {
-    if (editingProduct) {
-      // Update existing product
-      setProducts((prev) =>
-        prev.map((item) =>
-          item._id === productPayload._id || item.serial_number === editingProduct.serial_number
-            ? productPayload
-            : item
+  const handleSaveProduct = async (productPayload) => {
+    const productBody = { ...productPayload }
+    delete productBody._id
+    delete productBody.created_at
+
+    try {
+      if (editingProduct) {
+        // Update existing product in MongoDB
+        const updated = await productsApi.update(editingProduct._id, productBody)
+        setProducts((prev) =>
+          prev.map((item) => (item._id === updated._id ? updated : item))
         )
-      )
-    } else {
-      // Add new product
-      setProducts((prev) => [productPayload, ...prev])
+      } else {
+        // Register a new product document
+        const created = await productsApi.create(productBody)
+        setProducts((prev) => [created, ...prev])
+      }
+      setError('')
+    } catch (err) {
+      setError(err.message)
     }
   }
 
@@ -93,9 +126,9 @@ export default function ProductsPage() {
         <div className="page-header">
           <div className="page-header-title-row">
             <h2 className="page-header-title">Product Management</h2>
-            <span className="demo-data-badge" title="Local demonstration product records">
+            <span className="demo-data-badge" title="Records loaded from the MongoDB products collection">
               <span className="demo-data-dot" aria-hidden="true" />
-              DEMO DATA
+              LIVE DATA
             </span>
           </div>
           <p className="page-header-subtitle">
@@ -114,11 +147,21 @@ export default function ProductsPage() {
         </button>
       </div>
 
-      {/* Illustrative Notice Banner */}
+      {/* Backend Error Banner */}
+      {error && (
+        <div className="demo-notice-banner" role="alert">
+          <Info className="demo-notice-icon" size={18} aria-hidden="true" />
+          <p className="demo-notice-text">
+            <strong>API error:</strong> {error}
+          </p>
+        </div>
+      )}
+
+      {/* Data Source Notice Banner */}
       <div className="demo-notice-banner">
         <Info className="demo-notice-icon" size={18} aria-hidden="true" />
         <p className="demo-notice-text">
-          <strong>Products Collection (Local State):</strong> Managing demonstration assets matching the <code>products</code> collection schema. Registered products update summary counts in local React state without making remote network calls.
+          <strong>Products Collection:</strong> Records are read from and written to MongoDB through the FastAPI <code>/api/products</code> endpoints.
         </p>
       </div>
 
@@ -139,12 +182,20 @@ export default function ProductsPage() {
       />
 
       {/* 4. Product Listing Table */}
-      <ProductTable
-        products={filteredProducts}
-        onViewDetails={handleOpenDetails}
-        onEdit={handleOpenEditForm}
-        onResetFilters={handleResetFilters}
-      />
+      {isLoading ? (
+        <div className="table-card empty-state-card">
+          <div className="empty-state-content">
+            <p className="empty-state-desc">Loading products from MongoDB…</p>
+          </div>
+        </div>
+      ) : (
+        <ProductTable
+          products={filteredProducts}
+          onViewDetails={handleOpenDetails}
+          onEdit={handleOpenEditForm}
+          onResetFilters={handleResetFilters}
+        />
+      )}
 
       {/* 5. Add / Edit Product Form Modal */}
       {isFormOpen && (

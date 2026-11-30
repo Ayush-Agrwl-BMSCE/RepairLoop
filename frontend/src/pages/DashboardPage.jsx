@@ -1,3 +1,4 @@
+import { useState, useEffect } from 'react'
 import {
   Package,
   Wrench,
@@ -13,13 +14,7 @@ import RepairActivityChart from '../components/dashboard/RepairActivityChart'
 import ComponentUsageChart from '../components/dashboard/ComponentUsageChart'
 import LifecycleChart from '../components/dashboard/LifecycleChart'
 import RecentRepairsTable from '../components/dashboard/RecentRepairsTable'
-import {
-  kpiMetrics,
-  monthlyRepairActivity,
-  componentReplacementStats,
-  productStatusDistribution,
-  recentRepairs,
-} from '../data/dashboardData'
+import { analyticsApi } from '../services/api'
 
 const iconMap = {
   Package,
@@ -28,17 +23,107 @@ const iconMap = {
   Recycle,
 }
 
+const EMPTY_SUMMARY = {
+  totalProducts: 0,
+  totalRepairs: 0,
+  totalLifecycleEvents: 0,
+  totalExpenditure: 0,
+  reuseEvents: 0,
+  recyclingEvents: 0,
+}
+
 export default function DashboardPage() {
+  const [summary, setSummary] = useState(EMPTY_SUMMARY)
+  const [monthlyRepairActivity, setMonthlyRepairActivity] = useState([])
+  const [componentReplacementStats, setComponentReplacementStats] = useState([])
+  const [productStatusDistribution, setProductStatusDistribution] = useState([])
+  const [recentRepairs, setRecentRepairs] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let cancelled = false
+
+    const loadDashboard = async () => {
+      setIsLoading(true)
+      try {
+        const [summaryData, trends, components, statuses, repairs] = await Promise.all([
+          analyticsApi.summary(),
+          analyticsApi.repairTrends(),
+          analyticsApi.commonFaultyParts({ limit: 5 }),
+          analyticsApi.statusDistribution(),
+          analyticsApi.recentRepairs({ limit: 6 }),
+        ])
+
+        if (cancelled) return
+
+        setSummary(summaryData)
+        setMonthlyRepairActivity(trends)
+        setComponentReplacementStats(components)
+        setProductStatusDistribution(statuses)
+        setRecentRepairs(repairs)
+        setError('')
+      } catch (err) {
+        if (!cancelled) setError(err.message)
+      } finally {
+        if (!cancelled) setIsLoading(false)
+      }
+    }
+
+    loadDashboard()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const formatCount = (value) =>
+    new Intl.NumberFormat('en-IN').format(Number(value) || 0)
+
+  const kpiMetrics = [
+    {
+      id: 'total-products',
+      title: 'Total Products',
+      value: formatCount(summary.totalProducts),
+      explanatoryLabel: 'Registered assets in database',
+      iconName: 'Package',
+      collectionRef: 'products',
+    },
+    {
+      id: 'total-repairs',
+      title: 'Total Repairs',
+      value: formatCount(summary.totalRepairs),
+      explanatoryLabel: 'Service tickets logged to date',
+      iconName: 'Wrench',
+      collectionRef: 'repair_events',
+    },
+    {
+      id: 'reuse-events',
+      title: 'Reuse Events',
+      value: formatCount(summary.reuseEvents),
+      explanatoryLabel: 'Refurbishment & transfer events logged',
+      iconName: 'RotateCcw',
+      collectionRef: 'lifecycle_events',
+    },
+    {
+      id: 'recycling-events',
+      title: 'Recycling Events',
+      value: formatCount(summary.recyclingEvents),
+      explanatoryLabel: 'End-of-life recycling milestones logged',
+      iconName: 'Recycle',
+      collectionRef: 'lifecycle_events',
+    },
+  ]
+
   return (
     <div className="page-container">
-      {/* 1. Dashboard Header with DEMO DATA Badge */}
+      {/* 1. Dashboard Header with LIVE DATA Badge */}
       <div className="dashboard-header-group">
         <div className="page-header">
           <div className="page-header-title-row">
             <h2 className="page-header-title">System Dashboard</h2>
-            <span className="demo-data-badge" title="Current metrics are illustrative sample values">
+            <span className="demo-data-badge" title="Metrics aggregated from the MongoDB database">
               <span className="demo-data-dot" aria-hidden="true" />
-              DEMO DATA
+              LIVE DATA
             </span>
           </div>
           <p className="page-header-subtitle">
@@ -47,11 +132,22 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Illustrative Notice Banner */}
+      {/* Backend Error Banner */}
+      {error && (
+        <div className="demo-notice-banner" role="alert">
+          <Info className="demo-notice-icon" size={18} aria-hidden="true" />
+          <p className="demo-notice-text">
+            <strong>API error:</strong> {error}
+          </p>
+        </div>
+      )}
+
+      {/* Aggregation Notice Banner */}
       <div className="demo-notice-banner">
         <Info className="demo-notice-icon" size={18} aria-hidden="true" />
         <p className="demo-notice-text">
-          <strong>Illustrative Sample Data:</strong> The metrics, charts, and tables below display demonstration records showing how MongoDB aggregation pipelines will summarize data from <code>products</code>, <code>repair_events</code>, and <code>lifecycle_events</code>.
+          <strong>MongoDB Aggregations:</strong> The metrics, charts, and tables below are generated by aggregation pipelines over <code>products</code>, <code>repair_events</code>, and <code>lifecycle_events</code>.
+          {isLoading && ' Loading dashboard data…'}
         </p>
       </div>
 
@@ -127,7 +223,7 @@ export default function DashboardPage() {
 
           <div className="chart-card-footer">
             <p>
-              <strong>API Integration:</strong> These cards and charts will bind directly to FastAPI routes (<code>/api/analytics/*</code>) via PyMongo queries.
+              <strong>API Integration:</strong> These cards and charts bind directly to FastAPI routes (<code>/api/analytics/*</code>) executed with PyMongo aggregation pipelines.
             </p>
           </div>
         </div>

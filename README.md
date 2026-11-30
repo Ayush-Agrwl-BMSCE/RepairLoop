@@ -4,7 +4,7 @@
 
 ---
 
-> **Project Status:** Under Active Development (Planning & Design Phase)  
+> **Project Status:** Functional Full-Stack Prototype (Backend, Frontend & Database Integrated)  
 > **Academic Context:** Bachelor of Technology / Undergraduate Big Data Analytics (BDA) Laboratory Project  
 > **Project Scope:** Individual Undergraduate Student Project
 
@@ -380,12 +380,14 @@ To optimize query speed and enforce data integrity:
 
 ---
 
-## 12. Planned Project Folder Structure
+## 12. Project Folder Structure
 
 ```
 RepairLoop/
 ├── README.md                           # Complete project documentation
 ├── .gitignore                          # Standard git ignore rules
+├── docker-compose.yml                  # Local MongoDB 7 service
+├── .env.example                        # MongoDB port / database name for Compose
 │
 ├── backend/                            # FastAPI Python Backend
 │   ├── app/
@@ -407,14 +409,25 @@ RepairLoop/
 │   │   │   ├── lifecycle.py
 │   │   │   └── analytics.py
 │   │   │
+│   │   ├── serializers.py              # BSON/ObjectId/Date to JSON conversion helpers
+│   │   ├── errors.py                   # Domain errors mapped to HTTP status codes
+│   │   ├── seed.py                     # Sample dataset loader (python -m app.seed)
+│   │   │
 │   │   └── services/                   # Business logic and aggregation queries
 │   │       ├── __init__.py
 │   │       ├── product_service.py
 │   │       ├── repair_service.py
+│   │       ├── lifecycle_service.py
 │   │       └── analytics_service.py
 │   │
+│   ├── tests/                           # pytest suite (FastAPI TestClient + MongoDB)
+│   │   ├── conftest.py
+│   │   └── test_api.py
+│   │
 │   ├── .env.example                    # Sample backend environment file
-│   └── requirements.txt                # Python dependencies (fastapi, uvicorn, pymongo, etc.)
+│   ├── pyproject.toml                  # Project metadata + dependencies (managed by uv)
+│   ├── uv.lock                         # Locked, reproducible dependency set
+│   └── .python-version                 # Python version selected by uv (3.12)
 │
 └── frontend/                           # React Frontend (Vite)
     ├── index.html                      # HTML entry point for Vite
@@ -449,8 +462,9 @@ Follow these step-by-step instructions to set up the development environment loc
 
 ### Prerequisites
 - **Python:** Version 3.10 or higher
+- **uv:** Python package and environment manager ([install guide](https://docs.astral.sh/uv/getting-started/installation/))
 - **Node.js:** Version 18.x or higher (includes npm)
-- **MongoDB Community Server:** Version 7.0 or higher running locally
+- **MongoDB Community Server:** Version 7.0 or higher running locally, **or** Docker with Docker Compose
 - **MongoDB Compass:** Recommended for inspecting collections and documents
 
 ---
@@ -464,6 +478,16 @@ cd RepairLoop
 ---
 
 ### Step 2: Ensure MongoDB Is Running
+
+#### Option A: Docker (recommended)
+The repository ships a `docker-compose.yml` that runs MongoDB 7 with a persistent data volume:
+```bash
+cp .env.example .env          # optional: change MONGO_PORT / DATABASE_NAME
+docker compose up -d          # start MongoDB on 127.0.0.1:27017
+```
+Stop it with `docker compose down` (the `mongo_data` volume keeps your data).
+
+#### Option B: Locally installed MongoDB
 Ensure that the local MongoDB daemon is running:
 - **On Windows (PowerShell as Administrator):**
   ```powershell
@@ -487,21 +511,12 @@ Open **MongoDB Compass** and connect to `mongodb://localhost:27017` to verify th
    ```bash
    cd backend
    ```
-2. Create and activate a Python virtual environment:
+2. Install the dependencies and create the virtual environment with **uv** (locked to `uv.lock`):
    ```bash
-   # Windows
-   python -m venv venv
-   .\venv\Scripts\activate
-
-   # Linux / macOS
-   python3 -m venv venv
-   source venv/bin/activate
+   uv sync
    ```
-3. Install the required dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-4. Create your local `.env` configuration file:
+   This creates `/backend/.venv` using the Python version in `.python-version` (3.12).
+3. Create your local `.env` configuration file:
    ```bash
    # Windows PowerShell
    Copy-Item .env.example .env
@@ -509,9 +524,13 @@ Open **MongoDB Compass** and connect to `mongodb://localhost:27017` to verify th
    # Linux / macOS
    cp .env.example .env
    ```
+4. Seed the database with the illustrative sample dataset (10 products, 9 repairs and 17 lifecycle events):
+   ```bash
+   uv run python -m app.seed --reset
+   ```
 5. Run the FastAPI development server:
    ```bash
-   uvicorn app.main:app --reload --port 8000
+   uv run uvicorn app.main:app --reload --port 8000
    ```
 6. Access the automated interactive API documentation:
    - Swagger UI: `http://localhost:8000/docs`
@@ -541,6 +560,19 @@ Open **MongoDB Compass** and connect to `mongodb://localhost:27017` to verify th
    npm run dev
    ```
 5. Open your browser and navigate to the local URL shown in your terminal (typically `http://localhost:5173`).
+
+> **API connection:** with an empty `VITE_API_BASE_URL`, the Vite dev server proxies `/api` to `http://127.0.0.1:8000` (configured in `vite.config.js`), so no browser CORS or IPv4/IPv6 issues arise during development.
+
+---
+
+### Step 5: Run the Backend Tests
+With a local MongoDB running, execute the pytest suite against a dedicated `repairloop_test` database:
+```bash
+cd backend
+uv sync                # installs the dev dependency group too
+uv run pytest tests -q
+```
+The suite covers product CRUD, unique serial enforcement, repair cost calculation, lifecycle ordering, cascade deletion, and every MongoDB aggregation endpoint.
 
 ---
 
@@ -586,10 +618,22 @@ repair_events_collection = db["repair_events"]
 lifecycle_events_collection = db["lifecycle_events"]
 ```
 
+### Root `.env` Configuration (Docker Compose)
+In `.env` at the repository root:
+```env
+MONGO_PORT=27017
+DATABASE_NAME=repairloop_db
+```
+These values are read by `docker-compose.yml`. Keep `DATABASE_NAME` in sync with `backend/.env`.
+
 ### Frontend `.env` Configuration
 In `frontend/.env`:
 ```env
-VITE_API_BASE_URL=http://localhost:8000/api
+# Empty uses the Vite dev proxy (/api -> http://127.0.0.1:8000)
+VITE_API_BASE_URL=
+
+# Set only when the frontend is served separately from the dev proxy:
+# VITE_API_BASE_URL=http://127.0.0.1:8000/api
 ```
 
 ---
@@ -611,7 +655,8 @@ The FastAPI backend exposes standard REST endpoints using synchronous Python fun
 ### Repairs (`/api/repairs`)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `POST` | `/api/repairs` | Log a new repair event with parts and costs. |
+| `POST` | `/api/repairs` | Log a new repair event with parts and costs (total cost computed server-side). |
+| `GET` | `/api/repairs` | List repair events with optional `product_id` and `outcome` filters. |
 | `GET` | `/api/repairs/product/{product_id}` | Fetch all repair records for a specific product. |
 | `GET` | `/api/repairs/{repair_id}` | Get full details of a specific repair event. |
 
@@ -619,14 +664,27 @@ The FastAPI backend exposes standard REST endpoints using synchronous Python fun
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `POST` | `/api/lifecycle` | Add a new milestone event (refurbishment, transfer, decommission). |
+| `GET` | `/api/lifecycle` | List lifecycle events with optional `product_id` and `event_type` filters. |
 | `GET` | `/api/lifecycle/product/{product_id}` | Fetch the chronological lifecycle history of a product. |
 
 ### Database Analytics (`/api/analytics`)
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/api/analytics/repair-cost-by-category` | Group repair costs by product category using `$group`. |
+| `GET` | `/api/analytics/summary` | KPI totals plus reuse and recycling event counts. |
+| `GET` | `/api/analytics/repair-cost-by-category` | Group repair costs by product category using `$lookup` and `$group`. |
 | `GET` | `/api/analytics/common-faulty-parts` | Identify most frequently replaced parts using `$unwind` and `$group`. |
 | `GET` | `/api/analytics/status-distribution` | Summarize total devices across each status state. |
+| `GET` | `/api/analytics/category-distribution` | Count registered products per category. |
+| `GET` | `/api/analytics/repair-trends` | Monthly repair volume and successful outcomes via `$group` on year/month. |
+| `GET` | `/api/analytics/lifecycle-distribution` | Count lifecycle milestones per event type. |
+| `GET` | `/api/analytics/recent-repairs` | Latest repair tickets joined with their product via `$lookup`. |
+
+All analytics endpoints accept optional `category`, `year` (`YYYY`) and `since` (`YYYY-MM-DD`) query parameters to scope the aggregation.
+
+### Health (`/api`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | Report API status and MongoDB connectivity. |
 
 ---
 

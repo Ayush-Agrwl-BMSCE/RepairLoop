@@ -1,19 +1,46 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { Wrench, Info } from 'lucide-react'
 import RepairStats from '../components/repairs/RepairStats'
 import RepairFilters from '../components/repairs/RepairFilters'
 import RepairTable from '../components/repairs/RepairTable'
 import RepairForm from '../components/repairs/RepairForm'
 import RepairDetails from '../components/repairs/RepairDetails'
-import { initialRepairs } from '../data/repairsData'
-import { initialProducts } from '../data/productsData'
+import { productsApi, repairsApi } from '../services/api'
 
 export default function RepairsPage() {
-  // Local state holding the list of demonstration repair records
-  const [repairs, setRepairs] = useState(initialRepairs)
+  // Repair records and product references loaded from the FastAPI backend
+  const [repairs, setRepairs] = useState([])
+  const [products, setProducts] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState('')
 
-  // Products reference list for lookup and selection
-  const products = initialProducts
+  useEffect(() => {
+    let cancelled = false
+
+    const loadData = async () => {
+      setIsLoading(true)
+      try {
+        const [productList, repairList] = await Promise.all([
+          productsApi.list(),
+          repairsApi.list(),
+        ])
+        if (!cancelled) {
+          setProducts(productList)
+          setRepairs(repairList)
+          setError('')
+        }
+      } catch (err) {
+        if (!cancelled) setError(err.message)
+      } finally {
+        if (!cancelled) setIsLoading(false)
+      }
+    }
+
+    loadData()
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   // Map of products by _id for fast normalized lookup
   const productsMap = useMemo(() => {
@@ -94,9 +121,18 @@ export default function RepairsPage() {
     setIsDetailsOpen(true)
   }
 
-  const handleSaveRepair = (newRepairPayload) => {
-    // Add new repair to state (prepended to display at top)
-    setRepairs((prev) => [newRepairPayload, ...prev])
+  const handleSaveRepair = async (newRepairPayload) => {
+    const repairBody = { ...newRepairPayload }
+    delete repairBody._id
+
+    try {
+      // total_cost is recomputed by the backend from labor + parts
+      const created = await repairsApi.create(repairBody)
+      setRepairs((prev) => [created, ...prev])
+      setError('')
+    } catch (err) {
+      setError(err.message)
+    }
   }
 
   const handleResetFilters = () => {
@@ -113,8 +149,8 @@ export default function RepairsPage() {
         <div>
           <div className="header-badge-row">
             <h2 className="page-header-title">Repair History</h2>
-            <span className="demo-data-badge" title="Illustrative sample records for frontend demonstration">
-              DEMO DATA
+            <span className="demo-data-badge" title="Records loaded from the MongoDB repair_events collection">
+              LIVE DATA
             </span>
           </div>
           <p className="page-header-subtitle">
@@ -133,11 +169,21 @@ export default function RepairsPage() {
         </button>
       </div>
 
-      {/* Illustrative Notice Banner */}
+      {/* Backend Error Banner */}
+      {error && (
+        <div className="demo-notice-banner" role="alert">
+          <Info className="demo-notice-icon" size={18} aria-hidden="true" />
+          <p className="demo-notice-text">
+            <strong>API error:</strong> {error}
+          </p>
+        </div>
+      )}
+
+      {/* Data Source Notice Banner */}
       <div className="demo-notice-banner">
         <Info className="demo-notice-icon" size={18} aria-hidden="true" />
         <p className="demo-notice-text">
-          <strong>Repair Events Collection (Local State):</strong> Managing demonstration service tickets linked via <code>product_id</code> references to the <code>products</code> collection. Newly recorded repairs update summary counts and expenditure in local React state without remote network calls.
+          <strong>Repair Events Collection:</strong> Service tickets are linked to their product via the <code>product_id</code> reference and persisted through the FastAPI <code>/api/repairs</code> endpoints.
         </p>
       </div>
 
@@ -160,12 +206,20 @@ export default function RepairsPage() {
       />
 
       {/* 4. Repair Records Table */}
-      <RepairTable
-        repairs={filteredRepairs}
-        productsMap={productsMap}
-        onViewDetails={handleOpenDetails}
-        onResetFilters={handleResetFilters}
-      />
+      {isLoading ? (
+        <div className="table-card empty-state-card">
+          <div className="empty-state-content">
+            <p className="empty-state-desc">Loading repair events from MongoDB…</p>
+          </div>
+        </div>
+      ) : (
+        <RepairTable
+          repairs={filteredRepairs}
+          productsMap={productsMap}
+          onViewDetails={handleOpenDetails}
+          onResetFilters={handleResetFilters}
+        />
+      )}
 
       {/* 5. Record New Repair Form Modal */}
       {isFormOpen && (
