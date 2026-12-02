@@ -464,7 +464,7 @@ Follow these step-by-step instructions to set up the development environment loc
 - **Python:** Version 3.10 or higher
 - **uv:** Python package and environment manager ([install guide](https://docs.astral.sh/uv/getting-started/installation/))
 - **Node.js:** Version 18.x or higher (includes npm)
-- **MongoDB Community Server:** Version 7.0 or higher running locally, **or** Docker with Docker Compose
+- **MongoDB Community Server:** Version 7.0 or higher running locally as a system service, **or** Docker with Docker Compose
 - **MongoDB Compass:** Recommended for inspecting collections and documents
 
 ---
@@ -479,30 +479,46 @@ cd RepairLoop
 
 ### Step 2: Ensure MongoDB Is Running
 
-#### Option A: Docker (recommended)
-The repository ships a `docker-compose.yml` that runs MongoDB 7 with a persistent data volume:
+#### Option A: System-installed MongoDB (Linux — recommended)
+Install MongoDB Community Server from the official MongoDB apt repository, then run it as a managed system service:
+```bash
+sudo systemctl enable --now mongod   # start now and on every boot
+sudo systemctl status mongod         # should report: active (running)
+```
+Where it lives:
+| Thing | Path |
+| :--- | :--- |
+| Server binary | `/usr/bin/mongod` |
+| Data files | `/var/lib/mongodb` |
+| Log file | `/var/log/mongodb/mongod.log` |
+| Configuration | `/etc/mongod.conf` (port `27017`, `bindIp: 127.0.0.1`) |
+
+Handy commands:
+```bash
+sudo systemctl restart mongod        # after changing /etc/mongod.conf
+tail -f /var/log/mongodb/mongod.log  # watch the server log
+ss -ltnp | grep 27017                # confirm it is listening
+```
+
+Verify the connection with **MongoDB Compass** (`mongodb://localhost:27017`), the `mongosh` shell (`mongosh --eval 'db.runCommand({ping: 1})'`), or by checking the backend health endpoint once Step 3 is running (`curl http://localhost:8000/api/health`).
+
+#### Option B: Docker
+If you prefer a container instead of a system service, the repository ships a `docker-compose.yml` that runs MongoDB 7 with a persistent data volume:
 ```bash
 cp .env.example .env          # optional: change MONGO_PORT / DATABASE_NAME
 docker compose up -d          # start MongoDB on 127.0.0.1:27017
 ```
-Stop it with `docker compose down` (the `mongo_data` volume keeps your data).
+Stop it with `docker compose down` (the `mongo_data` volume keeps your data). Do not run this and the system service at the same time — both want port `27017`.
 
-#### Option B: Locally installed MongoDB
-Ensure that the local MongoDB daemon is running:
+#### Option C: Other locally installed MongoDB
 - **On Windows (PowerShell as Administrator):**
   ```powershell
   net start MongoDB
-  ```
-- **On Linux:**
-  ```bash
-  sudo systemctl start mongod
   ```
 - **On macOS (via Homebrew):**
   ```bash
   brew services start mongodb/brew/mongodb-community
   ```
-
-Open **MongoDB Compass** and connect to `mongodb://localhost:27017` to verify the connection.
 
 ---
 
