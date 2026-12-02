@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { Info } from 'lucide-react'
 import AnalyticsStats from '../components/analytics/AnalyticsStats'
 import AnalyticsFilters from '../components/analytics/AnalyticsFilters'
@@ -9,109 +9,101 @@ import RepairExpenditureChart from '../components/analytics/RepairExpenditureCha
 import LifecycleEventsChart from '../components/analytics/LifecycleEventsChart'
 import ProductCategoryChart from '../components/analytics/ProductCategoryChart'
 import AggregationConcepts from '../components/analytics/AggregationConcepts'
+import { analyticsApi } from '../services/api'
 
-import { useData } from '../context/DataContext'
+const EMPTY_KPIS = {
+  totalProducts: 0,
+  totalRepairs: 0,
+  totalLifecycleEvents: 0,
+  totalExpenditure: 0,
+}
 
-import {
-  calculateAnalyticsKPIs,
-  calculateProductStatusCounts,
-  calculateMonthlyRepairTrends,
-  calculateComponentReplacements,
-  calculateExpenditureByCategory,
-  calculateLifecycleEventDistribution,
-  calculateProductCategoryCounts,
-} from '../data/analyticsData'
+const EMPTY_ANALYTICS = {
+  kpis: EMPTY_KPIS,
+  productStatusData: [],
+  repairTrendsData: [],
+  componentReplacementData: [],
+  expenditureByCategoryData: [],
+  lifecycleDistributionData: [],
+  productCategoryData: [],
+}
 
 export default function AnalyticsPage() {
-  // Shared demonstration datasets from unified DataContext
-  const {
-    products: allProducts,
-    repairs: allRepairs,
-    lifecycleEvents: allEvents,
-    productsMap,
-  } = useData()
-
   // Filter State
   const [categoryFilter, setCategoryFilter] = useState('')
   const [dateRangeFilter, setDateRangeFilter] = useState('all')
 
-  // Date boundary helper
-  const isDateWithinRange = (dateString, rangeKey) => {
-    if (!dateString || rangeKey === 'all') return true
-    const date = new Date(dateString)
-    if (isNaN(date.getTime())) return false
+  // Aggregated results computed by MongoDB on the backend
+  const [analytics, setAnalytics] = useState(EMPTY_ANALYTICS)
+  const [isLoading, setIsLoading] = useState(true)
+  const [error, setError] = useState('')
 
-    if (rangeKey === '2024') {
-      return date.getFullYear() === 2024
+  // Query parameters forwarded to every analytics endpoint
+  const filters = useMemo(() => {
+    const query = {}
+    if (categoryFilter) query.category = categoryFilter
+    if (dateRangeFilter === '2024' || dateRangeFilter === '2023') {
+      query.year = Number(dateRangeFilter)
     }
-    if (rangeKey === '2023') {
-      return date.getFullYear() === 2023
+    if (dateRangeFilter === '6m') {
+      const since = new Date()
+      since.setMonth(since.getMonth() - 6)
+      query.since = since.toISOString().slice(0, 10)
     }
-    if (rangeKey === '6m') {
-      // Last 6 months relative to dataset max date (March 2024 -> Oct 1, 2023)
-      const sixMonthsAgo = new Date('2023-10-01T00:00:00Z')
-      return date >= sixMonthsAgo
+    return query
+  }, [categoryFilter, dateRangeFilter])
+
+  useEffect(() => {
+    let cancelled = false
+
+    const loadAnalytics = async () => {
+      setIsLoading(true)
+      try {
+        const [kpis, statuses, trends, components, expenditure, lifecycle, categories] =
+          await Promise.all([
+            analyticsApi.summary(filters),
+            analyticsApi.statusDistribution({ category: filters.category }),
+            analyticsApi.repairTrends(filters),
+            analyticsApi.commonFaultyParts(filters),
+            analyticsApi.repairCostByCategory(filters),
+            analyticsApi.lifecycleDistribution(filters),
+            analyticsApi.categoryDistribution(filters),
+          ])
+
+        if (cancelled) return
+
+        setAnalytics({
+          kpis,
+          productStatusData: statuses,
+          repairTrendsData: trends,
+          componentReplacementData: components,
+          expenditureByCategoryData: expenditure,
+          lifecycleDistributionData: lifecycle,
+          productCategoryData: categories,
+        })
+        setError('')
+      } catch (err) {
+        if (!cancelled) setError(err.message)
+      } finally {
+        if (!cancelled) setIsLoading(false)
+      }
     }
-    return true
-  }
 
-  // Filtered Datasets based on Category and Date Range
-  const filteredProducts = useMemo(() => {
-    return allProducts.filter((p) => {
-      const matchesCategory = categoryFilter === '' || p.category === categoryFilter
-      const matchesDate = isDateWithinRange(p.purchase_date, dateRangeFilter)
-      return matchesCategory && matchesDate
-    })
-  }, [allProducts, categoryFilter, dateRangeFilter])
+    loadAnalytics()
+    return () => {
+      cancelled = true
+    }
+  }, [filters])
 
-  const filteredRepairs = useMemo(() => {
-    return allRepairs.filter((r) => {
-      const product = productsMap[r.product_id]
-      const matchesCategory =
-        categoryFilter === '' || (product && product.category === categoryFilter)
-      const matchesDate = isDateWithinRange(r.repair_date, dateRangeFilter)
-      return matchesCategory && matchesDate
-    })
-  }, [allRepairs, productsMap, categoryFilter, dateRangeFilter])
-
-  const filteredEvents = useMemo(() => {
-    return allEvents.filter((e) => {
-      const product = productsMap[e.product_id]
-      const matchesCategory =
-        categoryFilter === '' || (product && product.category === categoryFilter)
-      const matchesDate = isDateWithinRange(e.event_date, dateRangeFilter)
-      return matchesCategory && matchesDate
-    })
-  }, [allEvents, productsMap, categoryFilter, dateRangeFilter])
-
-  // Dynamically derived analytics data
-  const kpis = useMemo(() => {
-    return calculateAnalyticsKPIs(filteredProducts, filteredRepairs, filteredEvents)
-  }, [filteredProducts, filteredRepairs, filteredEvents])
-
-  const productStatusData = useMemo(() => {
-    return calculateProductStatusCounts(filteredProducts)
-  }, [filteredProducts])
-
-  const repairTrendsData = useMemo(() => {
-    return calculateMonthlyRepairTrends(filteredRepairs)
-  }, [filteredRepairs])
-
-  const componentReplacementData = useMemo(() => {
-    return calculateComponentReplacements(filteredRepairs)
-  }, [filteredRepairs])
-
-  const expenditureByCategoryData = useMemo(() => {
-    return calculateExpenditureByCategory(filteredRepairs, productsMap)
-  }, [filteredRepairs, productsMap])
-
-  const lifecycleDistributionData = useMemo(() => {
-    return calculateLifecycleEventDistribution(filteredEvents)
-  }, [filteredEvents])
-
-  const productCategoryData = useMemo(() => {
-    return calculateProductCategoryCounts(filteredProducts)
-  }, [filteredProducts])
+  const {
+    kpis,
+    productStatusData,
+    repairTrendsData,
+    componentReplacementData,
+    expenditureByCategoryData,
+    lifecycleDistributionData,
+    productCategoryData,
+  } = analytics
 
   const handleResetFilters = () => {
     setCategoryFilter('')
@@ -127,9 +119,9 @@ export default function AnalyticsPage() {
             <h2 className="page-header-title">Analytics &amp; Insights</h2>
             <span
               className="demo-data-badge"
-              title="Charts derive from demonstration products, repairs, and lifecycle events"
+              title="Charts are computed by MongoDB aggregation pipelines"
             >
-              DEMO DATA
+              LIVE DATA
             </span>
           </div>
           <p className="page-header-subtitle">
@@ -138,11 +130,22 @@ export default function AnalyticsPage() {
         </div>
       </div>
 
-      {/* Illustrative Notice Banner */}
+      {/* Backend Error Banner */}
+      {error && (
+        <div className="demo-notice-banner" role="alert">
+          <Info className="demo-notice-icon" size={18} aria-hidden="true" />
+          <p className="demo-notice-text">
+            <strong>API error:</strong> {error}
+          </p>
+        </div>
+      )}
+
+      {/* Aggregation Notice Banner */}
       <div className="demo-notice-banner">
         <Info className="demo-notice-icon" size={18} aria-hidden="true" />
         <p className="demo-notice-text">
-          <strong>Database Analytics (Client Aggregation):</strong> Visualizations dynamically aggregate records from the local <code>products</code>, <code>repair_events</code>, and <code>lifecycle_events</code> collections. Each chart corresponds conceptually to a MongoDB Aggregation Pipeline operation ($match, $unwind, $group, $lookup).
+          <strong>Database Analytics:</strong> Every chart below is produced by a MongoDB aggregation pipeline ($match, $lookup, $unwind, $group, $sort) executed by the FastAPI <code>/api/analytics/*</code> endpoints.
+          {isLoading && ' Running aggregation pipelines…'}
         </p>
       </div>
 
@@ -153,9 +156,9 @@ export default function AnalyticsPage() {
         dateRangeFilter={dateRangeFilter}
         onDateRangeChange={setDateRangeFilter}
         onResetFilters={handleResetFilters}
-        productsCount={filteredProducts.length}
-        repairsCount={filteredRepairs.length}
-        eventsCount={filteredEvents.length}
+        productsCount={kpis.totalProducts}
+        repairsCount={kpis.totalRepairs}
+        eventsCount={kpis.totalLifecycleEvents}
       />
 
       {/* 3. Summary KPI Cards */}
